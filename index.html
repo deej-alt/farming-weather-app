@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Farming Weather App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <meta name="description" content="An AI-powered weather and crop management app for farmers, providing hyperlocal forecasts and intelligent, actionable advice."/>
+  <style>
+    :root { --brand:#2e7d32; --ink:#0f172a; --blue:#0b4bf3; }
+    body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    
+    .card{ border:1px solid #e5e7eb; border-radius:1rem; background:white; box-shadow:0 4px 12px rgba(0,0,0,.05)}
+    .kpi{ font-variant-numeric: tabular-nums; }
+    .tile{ border:1px solid #e5e7eb; border-radius:.75rem; padding:.25rem; display:flex; flex-direction:column; justify-content:space-between; min-height:80px; position:relative; background:white; }
+    .tile.today{ outline:3px solid var(--brand); }
+    .tile .pop{ font-size:0.7rem; color:#334155; position:absolute; right:.4rem; top:.3rem; background:#f1f5f9; padding:.1rem .35rem; border-radius:.4rem; }
+    .month-grid{ display:grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap:.25rem; }
+    @media (min-width: 640px) { .month-grid{ gap:.5rem; } .tile { padding: .5rem; } .tile .mm, .tile .pop { font-size: 0.75rem; } }
+    .weekday{ font-size:.75rem; color:#64748b; text-align:center; }
+    .bottom-nav{ position:sticky; bottom:0; background:#0b2e8a; color:white; border-top: 1px solid rgba(255,255,255,0.1); }
+    .nav-btn{ flex:1; text-align:center; padding:.75rem 0; font-size:.85rem; opacity:.85; transition: background .2s; }
+    .nav-btn.active{ opacity:1; font-weight:600; background:rgba(255,255,255,.1)}
+    .header{ background:var(--brand); color:white; }
+    .modal{ position:fixed; inset:0; display:none; justify-content:center; align-items:center; background:rgba(0,0,0,.5); z-index:50; }
+    .modal.open{ display:flex; }
+    .modal-card{ width:min(1024px,95vw); height:min(680px,90vh); margin:auto; background:white; border-radius:1rem; overflow:hidden; display:flex; flex-direction:column; box-shadow: 0 10px 25px rgba(0,0,0,.2); }
+    #gmap{ flex:1; }
+    .spinner { border: 2px solid #f3f3f3; border-top: 2px solid #3498db; border-radius: 50%; width: 16px; height: 16px; animation: spin 1s linear infinite; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    .lang-btn.active { background-color: white; color: #166534; font-weight: 600; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900">
+<!-- Header -->
+<header class="header bg-green-700">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3 relative">
+    <div class="h-10 w-10 rounded-lg bg-white/20 text-white grid place-items-center font-bold flex-shrink-0">DR</div>
+    <div class="flex-1 overflow-hidden">
+      <div class="text-sm font-medium italic text-white truncate" data-translate-key="headerSlogan">
+        Your daily rain signals for smarter farming.
+      </div>
+    </div>
+    <div id="currentLocationView" class="hidden items-center gap-2 rounded-full bg-white/20 px-3 py-1 text-sm font-medium">
+        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" class="bi bi-geo-alt-fill" viewBox="0 0 16 16">
+            <path d="M8 16s6-5.686 6-10A6 6 0 0 0 2 6c0 4.314 6 10 6 10zm0-7a3 3 0 1 1 0-6 3 3 0 0 1 0 6z"/>
+        </svg>
+        <span id="currentLocationName"></span>
+    </div>
+    <button id="menuBtn" class="px-2 py-1 rounded-lg bg-white/10 text-xl flex-shrink-0 text-white">⋮</button>
+    <div id="menuDropdown" class="hidden absolute top-full right-4 mt-2 w-64 bg-white rounded-lg shadow-xl z-20 border border-slate-200">
+        <div class="p-2 border-b">
+            <button id="saveLocationBtn" class="w-full text-left px-3 py-2 text-sm text-slate-700 rounded-md hover:bg-slate-100" data-translate-key="saveCurrentLocation">Save Current Location</button>
+        </div>
+        <ul id="savedLocationsList" class="p-2 max-h-60 overflow-y-auto">
+            <li class="px-3 py-2 text-sm text-slate-500" data-translate-key="noSavedLocations">No saved locations.</li>
+        </ul>
+    </div>
+  </div>
+</header>
+
+<!-- Language Selector -->
+<section class="bg-white-800 py-2">
+  <div class="max-w-6xl mx-auto px-4 flex justify-end items-center gap-2">
+    <div class="flex items-center bg-green-900/50 rounded-full p-1">
+      <button class="lang-btn px-4 py-1 text-sm rounded-full text-white" data-lang="en">English</button>
+      <button class="lang-btn px-4 py-1 text-sm rounded-full text-white" data-lang="tl">Tagalog</button>
+      <button class="lang-btn px-4 py-1 text-sm rounded-full text-white" data-lang="tgl">Taglish</button>
+    </div>
+  </div>
+</section>
+
+<span id="locTop" hidden></span>
+<div id="warningBanner" class="hidden text-center text-sm p-2 bg-amber-400 text-amber-900 font-medium"></div>
+
+<!-- Controls -->
+<section class="max-w-6xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="card p-4 lg:col-span-2">
+      <div>
+        <label for="placeInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="location">Location</label>
+        <div class="flex gap-2">
+          <input id="placeInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500" data-translate-key="locationPlaceholder" placeholder="Enter location here or use map."/>
+          <button id="mapBtn" class="px-4 py-2 rounded-lg bg-slate-700 text-white flex-shrink-0 hover:bg-slate-600" data-translate-key="map">Map</button>
+        </div>
+      </div>
+       <div class="mt-4 grid grid-cols-3 gap-2">
+        <button id="loadBtn" class="col-span-2 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-600 transition-colors" data-translate-key="getForecast">Get Forecast</button>
+        <button id="geoBtn" class="px-3 py-2 text-sm rounded-lg bg-slate-200 text-slate-800 hover:bg-slate-300" data-translate-key="myLocation">My Location</button>
+      </div>
+       <div class="mt-4 pt-4 border-t border-slate-200">
+        <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="latInput" class="block text-xs font-medium text-slate-500 mb-1" data-translate-key="latitude">Latitude</label>
+              <input id="latInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" type="number" step="0.0001"/>
+            </div>
+            <div>
+              <label for="lonInput" class="block text-xs font-medium text-slate-500 mb-1" data-translate-key="longitude">Longitude</label>
+              <input id="lonInput" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm" type="number" step="0.0001"/>
+            </div>
+        </div>
+      </div>
+      <div id="status" class="text-sm text-slate-500 mt-3 h-5"></div>
+    </div>
+    <div class="card p-4">
+      <h3 class="font-semibold text-base mb-2" data-translate-key="quickLook">Today's Quick Look</h3>
+      <div id="kpiWrap" class="grid grid-cols-3 gap-3">
+        <div class="p-3 rounded-lg bg-emerald-50 text-center">
+          <div class="text-xs text-emerald-800 mb-1" data-translate-key="rainPercent">Rain %</div>
+          <div id="kpiPop" class="text-2xl font-bold kpi text-emerald-900">—%</div>
+        </div>
+        <div class="p-3 rounded-lg bg-blue-50 text-center">
+          <div class="text-xs text-blue-800 mb-1" data-translate-key="rainfall">Rainfall</div>
+          <div id="kpiMm" class="text-2xl font-bold kpi text-blue-900">—</div>
+        </div>
+        <div class="p-3 rounded-lg bg-slate-100 text-center">
+          <div class="text-xs text-slate-800 mb-1" data-translate-key="hiLo">Hi / Lo</div>
+          <div id="kpiTemp" class="text-2xl font-bold kpi text-slate-900">—</div>
+        </div>
+      </div>
+    </div>
+</section>
+
+<!-- MAIN PANELS -->
+<main class="max-w-6xl mx-auto p-4 pt-0 space-y-4">
+    <section id="panel-season" class="card p-2 sm:p-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-semibold" data-translate-key="next14Days">Next 14 days</h3>
+        <div id="monthLabel" class="text-sm text-slate-600"></div>
+      </div>
+      <div class="grid grid-cols-7 gap-1 sm:gap-2 mt-3">
+        <div class="weekday">S</div><div class="weekday">M</div><div class="weekday">T</div><div class="weekday">W</div><div class="weekday">T</div><div class="weekday">F</div><div class="weekday">S</div>
+      </div>
+      <div id="seasonGrid" class="month-grid mt-2"></div>
+    </section>
+
+    <section id="panel-daily" class="card p-4 hidden">
+      <h3 class="font-semibold mb-2" data-translate-key="next6Hours">Next 6 hours</h3>
+      <div class="h-40"><canvas id="chart6h"></canvas></div>
+      <h3 class="font-semibold mt-6 mb-2" data-translate-key="threeDayHourly">3-day hourly breakdown</h3>
+      <div class="h-48"><canvas id="chart72h"></canvas></div>
+    </section>
+
+    <section id="panel-rain" class="card p-4 hidden">
+      <h3 class="font-semibold" data-translate-key="fourteenDayRain">14-day rain forecast</h3>
+      <div class="h-48"><canvas id="chart14d"></canvas></div>
+      <h3 class="font-semibold mt-6" data-translate-key="thirtyDayHistory">Last 30 days rain history</h3>
+      <div class="h-44"><canvas id="chart30d"></canvas></div>
+    </section>
+    
+    <section id="panel-settings" class="card p-4 hidden"></section>
+</main>
+
+<!-- Bottom Nav -->
+<nav class="bottom-nav">
+    <div class="max-w-6xl mx-auto flex">
+      <button class="nav-btn active" data-goto="season" data-translate-key="season">Season</button>
+      <button class="nav-btn" data-goto="daily" data-translate-key="daily">Daily</button>
+      <button class="nav-btn" data-goto="rain" data-translate-key="rain">Rain</button>
+      <button class="nav-btn" data-goto="settings" data-translate-key="advice">Advice</button>
+    </div>
+</nav>
+
+<!-- Modals -->
+<div id="mapModal" class="modal"><div class="modal-card"><div class="p-3 border-b flex flex-col sm:flex-row items-center gap-2"><h3 id="mapTitle" class="font-semibold text-sm sm:text-base flex-1" data-translate-key="pickLocation">Pick a location</h3><input id="searchBox" class="w-full sm:w-auto sm:max-w-md px-3 py-2 rounded-lg border text-sm" data-translate-key="searchPlaceholder" placeholder="Search address, barangay, town…"/><button id="closeMap" class="ml-2 px-3 py-2 rounded-lg border text-sm hover:bg-slate-100" data-translate-key="close">Close</button></div><div id="gmap"></div><div class="p-3 border-t text-sm text-slate-600 flex flex-col sm:flex-row items-center gap-3"><span id="pickedLabel" class="flex-1 text-xs truncate" data-translate-key="noPointSelected">No point selected.</span><button id="usePoint" class="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold" data-translate-key="useThisPoint">Use this point</button></div></div></div>
+<div id="saveModal" class="modal"><div class="modal-card" style="max-width: 400px; height: auto;"><div class="p-4 border-b"><h3 id="saveModalTitle" class="font-semibold" data-translate-key="saveLocationTitle">Save Location</h3></div><div class="p-4 space-y-3"><div><label for="locationNameInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="locationName">Location Name</label><input id="locationNameInput" class="w-full px-3 py-2 rounded-lg border border-slate-300" data-translate-key="locationNamePlaceholder" placeholder="e.g., Home Farm, North Field"/></div><p id="saveModalAddress" class="text-xs text-slate-500 p-2 bg-slate-100 rounded-md"></p></div><div class="p-3 border-t bg-slate-50 flex justify-end gap-2"><button id="cancelSaveBtn" class="px-4 py-2 rounded-lg border text-sm hover:bg-slate-100" data-translate-key="cancel">Cancel</button><button id="confirmSaveBtn" class="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold" data-translate-key="save">Save</button></div></div></div>
+<div id="addCropModal" class="modal"><div class="modal-card" style="max-width: 450px; height: auto;"><div class="p-4 border-b"><h3 id="addCropModalTitle" class="font-semibold" data-translate-key="addCropTitle">Add New Crop / Field</h3></div><div class="p-4 space-y-4 overflow-y-auto"><div><label for="cropNameInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="fieldName">Field Name</label><input id="cropNameInput" class="w-full px-3 py-2 rounded-lg border border-slate-300" data-translate-key="fieldNamePlaceholder" placeholder="e.g., North Field Onions"/></div><div><label for="cropTypeSelect" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="cropType">Crop Type</label><select id="cropTypeSelect" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"><option value="RedOnion">Red Onion</option><option value="Garlic">Garlic</option><option value="Corn">Corn</option><option value="Rice">Rice</option></select></div><!-- NEW: Farm Location --><div><label for="cropLocationInput" class="block text-sm font-medium text-slate-700 mb-1">Farm Location</label><input id="cropLocationInput" class="w-full px-3 py-2 rounded-lg border border-slate-300" placeholder="e.g., Brgy. San Jose, Alicia, Isabela"/><p class="text-xs text-slate-500 mt-1">Prefilled from the Location box above. You can edit.</p></div><div><label for="plantingDateInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="plantingDate">Planting Date</label><input id="plantingDateInput" type="date" class="w-full px-3 py-2 rounded-lg border border-slate-300"/></div><div><label for="soilTypeInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="soilType">Soil Type</label><input id="soilTypeInput" class="w-full px-3 py-2 rounded-lg border border-slate-300" data-translate-key="soilTypePlaceholder" placeholder="e.g., Loam, Clay, Sandy"/></div></div><div class="p-3 border-t bg-slate-50 flex justify-end gap-2"><button id="cancelAddCropBtn" class="px-4 py-2 rounded-lg border text-sm hover:bg-slate-100" data-translate-key="cancel">Cancel</button><button id="confirmAddCropBtn" class="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold" data-translate-key="addCropBtn">Add Crop</button></div></div></div>
+<div id="financialModal" class="modal"><div class="modal-card" style="max-width: 400px; height: auto;"><div class="p-4 border-b"><h3 id="financialModalTitle" class="font-semibold" data-translate-key="addFinancialEntry">Add Financial Entry</h3></div><div class="p-4 space-y-4"><div><label for="entryTypeSelect" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="entryType">Entry Type</label><select id="entryTypeSelect" class="w-full px-3 py-2 rounded-lg border bg-white"><option value="cost" data-translate-key="costOption">Cost</option><option value="revenue" data-translate-key="revenueOption">Revenue</option></select></div><div><label for="entryDescriptionInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="description">Description</label><input id="entryDescriptionInput" class="w-full px-3 py-2 rounded-lg border" data-translate-key="descriptionPlaceholder" placeholder="e.g., Fertilizer, Seeds, Harvest Sale"/></div><div><label for="entryAmountInput" class="block text-sm font-medium text-slate-700 mb-1" data-translate-key="amount">Amount (PHP)</label><input id="entryAmountInput" type="number" class="w-full px-3 py-2 rounded-lg border" placeholder="0.00"/></div></div><div class="p-3 border-t bg-slate-50 flex justify-end gap-2"><button id="cancelFinancialBtn" class="px-4 py-2 rounded-lg border text-sm" data-translate-key="cancel">Cancel</button><button id="confirmFinancialBtn" class="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold" data-translate-key="addEntry">Add Entry</button></div></div></div>
+<div id="financialViewModal" class="modal"><div class="modal-card" style="max-width: 500px; height: min(500px, 90vh);"><div class="p-4 border-b flex justify-between items-center"><h3 id="financialViewTitle" class="font-semibold" data-translate-key="financialEntries">Financial Entries</h3><button id="closeFinancialViewBtn" class="text-2xl">&times;</button></div><div id="financialEntriesList" class="p-4 overflow-y-auto text-sm space-y-2"></div></div></div>
+<div id="summaryModal" class="modal"><div class="modal-card" style="max-width: 600px; height: min(600px, 90vh);"><div class="p-4 border-b flex justify-between items-center"><h3 id="summaryModalTitle" class="font-semibold" data-translate-key="cropSummary">Crop Summary</h3><button id="closeSummaryBtn" class="text-2xl">&times;</button></div><div id="summaryModalContent" class="p-4 overflow-y-auto text-sm"></div></div></div>
+<div id="confirmModal" class="modal"><div class="modal-card" style="max-width: 400px; height: auto;"><div class="p-4"><h3 id="confirmModalTitle" class="font-semibold text-lg" data-translate-key="confirmAction">Confirm Action</h3><p id="confirmModalMessage" class="mt-2 text-sm text-slate-600"></p></div><div class="p-3 border-t bg-slate-50 flex justify-end gap-2"><button id="cancelConfirmBtn" class="px-4 py-2 rounded-lg border text-sm hover:bg-slate-100" data-translate-key="cancel">Cancel</button><button id="confirmConfirmBtn" class="px-4 py-2 rounded-lg bg-red-600 text-white text-sm font-semibold" data-translate-key="confirm">Confirm</button></div></div></div>
+
+<script>
+    const $ = (q)=>document.querySelector(q);
+    const $$ = (q)=>document.querySelectorAll(q);
+    
+    // --- LANGUAGE & TRANSLATION ---
+    const LANG_KEY = 'farmAppLanguage';
+    let fmtDay, monthFmt, shortDateFmt;
+
+    const translations = {
+        'en': { 'headerSlogan': "Your daily rain signals for smarter farming.", 'saveCurrentLocation': "Save Current Location", 'noSavedLocations': "No saved locations.", 'language': "Language", 'location': "Location", 'locationPlaceholder': "Enter location here or use map.", 'map': "Map", 'getForecast': "Get Forecast", 'myLocation': "My Location", 'latitude': "Latitude", 'longitude': "Longitude", 'quickLook': "Today's Quick Look", 'rainPercent': "Rain %", 'rainfall': "Rainfall", 'hiLo': "Hi / Lo", 'next14Days': "Next 14 days", 'next6Hours': "Next 6 hours", 'threeDayHourly': "3-day hourly breakdown", 'fourteenDayRain': "14-day rain forecast", 'thirtyDayHistory': "Last 30 days rain history", 'season': "Season", 'daily': "Daily", 'rain': "Rain", 'advice': "Advice", 'pickLocation': "Pick a location", 'searchPlaceholder': "Search address, barangay, town…", 'close': "Close", 'noPointSelected': "No point selected.", 'useThisPoint': "Use this point", 'saveLocationTitle': "Save Location", 'locationName': "Location Name", 'locationNamePlaceholder': "e.g., Home Farm, North Field", 'cancel': "Cancel", 'save': "Save", 'addCropTitle': "Add New Crop / Field", 'fieldName': "Field Name", 'fieldNamePlaceholder': "e.g., North Field Onions", 'cropType': "Crop Type", 'plantingDate': "Planting Date", 'soilType': "Soil Type", 'soilTypePlaceholder': "e.g., Loam, Clay, Sandy", 'addCropBtn': "Add Crop", 'addFinancialEntry': "Add Financial Entry", 'entryType': "Entry Type", 'costOption': "Cost", 'revenueOption': "Revenue", 'description': "Description", 'descriptionPlaceholder': "e.g., Fertilizer, Seeds, Harvest Sale", 'amount': "Amount (PHP)", 'addEntry': "Add Entry", 'financialEntries': "Financial Entries", 'cropSummary': "Crop Summary", 'confirmAction': "Confirm Action", 'confirm': "Confirm", 'cropDashboard': "Crop Dashboard", 'manageCrops': "Manage Your Crops", 'addFirstCrop': "Add First Crop", 'addFirstCropDesc': "Add your first crop to get tailored advice.", 'delete': "Delete", 'currentStage': "Current Stage", 'financials': "Financials", 'add': "+ Add", 'view': "View", 'costs': "Costs:", 'revenue': "Revenue:", 'profit': "Profit:", 'farmersJournal': "Farmer's Journal", 'journalPlaceholder': "Log an activity...", 'log': "Log", 'weatherBasedAdvice': "Weather-Based Advice", 'getWeatherAdvicePlaceholder': "Click button for AI-powered advice.", 'getWeatherAdvice': "Get Weather Advice", 'aiAssistance': "AI Assistance", 'summaryReport': "Summary Report", 'aiAssistDesc': "Describe an issue and/or upload a photo for AI recommendations.", 'issuePlaceholder': "e.g., Yellow spots on leaves...", 'getAiRecommendation': "Get AI Recommendation", 'noJournalEntries': "No journal entries yet.", 'noFinancialEntries': "No entries yet.", 'deleteEntryConfirm': "Delete entry", 'thinking': "AI is thinking...", 'gettingAdvice': "Getting AI advice...", 'generatingSummary': "Generating summary...", 'forecastLoaded': "Load a weather forecast to get crop advice.", 'weeklyAdvisory': "Weekly Farmer Advisory", 'refreshAdvisory': "Refresh Advisory", 'advisoryAsOf': "Advisory as of:", 'nextUpdate': "Next update:", 'getAdvisoryPlaceholder': "Click Refresh to get the latest advisory.", 'gettingAdvisory': "Getting weekly advisory...", 'uploadPhoto': 'Upload Photo' },
+        'tl': { 'headerSlogan': "Ang iyong pang-araw-araw na hudyat ng ulan para sa mas matalinong pagsasaka.", 'saveCurrentLocation': "I-save ang Kasalukuyang Lokasyon", 'noSavedLocations': "Walang naka-save na lokasyon.", 'language': "Wika", 'location': "Lokasyon", 'locationPlaceholder': "Ilagay ang lokasyon dito o gamitin ang mapa.", 'map': "Mapa", 'getForecast': "Kumuha ng Ulat Panahon", 'myLocation': "Aking Lokasyon", 'latitude': "Latitude", 'longitude': "Longitude", 'quickLook': "Mabilis na Silip Ngayong Araw", 'rainPercent': "Porsento ng Ulan", 'rainfall': "Dami ng Ulan", 'hiLo': "Taas / Baba", 'next14Days': "Susunod na 14 na araw", 'next6Hours': "Susunod na 6 na oras", 'threeDayHourly': "Ulat kada oras sa 3 araw", 'fourteenDayRain': "Ulat ng ulan sa 14 na araw", 'thirtyDayHistory': "Kasaysayan ng ulan sa nakalipas na 30 araw", 'season': "Panahon", 'daily': "Arawan", 'rain': "Ulan", 'advice': "Payo", 'pickLocation': "Pumili ng lokasyon", 'searchPlaceholder': "Maghanap ng address, barangay, bayan…", 'close': "Isara", 'noPointSelected': "Walang napiling punto.", 'useThisPoint': "Gamitin ang puntong ito", 'saveLocationTitle': "I-save ang Lokasyon", 'locationName': "Pangalan ng Lokasyon", 'locationNamePlaceholder': "Hal., Bukid sa Bahay, Hilagang Lote", 'cancel': "Kanselahin", 'save': "I-save", 'addCropTitle': "Magdagdag ng Bagong Pananim / Bukid", 'fieldName': "Pangalan ng Bukid", 'fieldNamePlaceholder': "Hal., Bukid ng Sibuyas sa Hilaga", 'cropType': "Uri ng Pananim", 'plantingDate': "Araw ng Pagtatanim", 'soilType': "Uri ng Lupa", 'soilTypePlaceholder': "Hal., Loam, Clay, Sandy", 'addCropBtn': "Idagdag ang Pananim", 'addFinancialEntry': "Magdagdag ng Tala sa Pananalapi", 'entryType': "Uri ng Tala", 'costOption': "Gastos", 'revenueOption': "Kita", 'description': "Deskripsyon", 'descriptionPlaceholder': "Hal., Pataba, Binhi, Benta ng Ani", 'amount': "Halaga (PHP)", 'addEntry': "Idagdag ang Tala", 'financialEntries': "Mga Tala sa Pananalapi", 'cropSummary': "Buod ng Pananim", 'confirmAction': "Kumpirmahin ang Aksyon", 'confirm': "Kumpirmahin", 'cropDashboard': "Dashboard ng Pananim", 'manageCrops': "Pamahalaan ang Iyong mga Pananim", 'addFirstCrop': "Idagdag ang Unang Pananim", 'addFirstCropDesc': "Idagdag ang iyong unang pananim para makakuha ng angkop na payo.", 'delete': "Burahin", 'currentStage': "Kasalukuyang Yugto", 'financials': "Pananalapi", 'add': "+ Magdagdag", 'view': "Tingnan", 'costs': "Mga Gastos:", 'revenue': "Kita:", 'profit': "Tubo:", 'farmersJournal': "Talaan ng Magsasaka", 'journalPlaceholder': "Magtala ng gawain...", 'log': "Itala", 'weatherBasedAdvice': "Payo Batay sa Panahon", 'getWeatherAdvicePlaceholder': "Pindutin para sa payo mula sa AI.", 'getWeatherAdvice': "Kumuha ng Payo sa Panahon", 'aiAssistance': "Tulong mula sa AI", 'summaryReport': "Buod ng Ulat", 'aiAssistDesc': "Ilarawan ang problema at/o mag-upload ng larawan para sa rekomendasyon ng AI.", 'issuePlaceholder': "Hal., Mga dilaw na batik sa dahon...", 'getAiRecommendation': "Kumuha ng Rekomendasyon sa AI", 'noJournalEntries': "Wala pang mga tala sa journal.", 'noFinancialEntries': "Wala pang mga tala.", 'deleteEntryConfirm': "Burahin ang tala", 'thinking': "Nag-iisip ang AI...", 'gettingAdvice': "Kumukuha ng payo sa AI...", 'generatingSummary': "Gumagawa ng buod...", 'forecastLoaded': "Mag-load ng ulat panahon para makakuha ng payo sa pananim.", 'weeklyAdvisory': "Lingguhang Payo sa Magsasaka", 'refreshAdvisory': "I-refresh ang Payo", 'advisoryAsOf': "Payo noong:", 'nextUpdate': "Susunod na update:", 'getAdvisoryPlaceholder': "Pindutin ang Refresh para makuha ang pinakabagong payo.", 'gettingAdvisory': "Kumukuha ng lingguhang payo...", 'uploadPhoto': 'Mag-upload ng Larawan' },
+        'tgl': { 'headerSlogan': "Your daily rain signals para sa smarter farming.", 'saveCurrentLocation': "I-save ang Current Location", 'noSavedLocations': "Walang naka-save na locations.", 'language': "Language", 'location': "Location", 'locationPlaceholder': "Ilagay ang location dito o gamitin ang map.", 'map': "Map", 'getForecast': "Get Forecast", 'myLocation': "My Location", 'latitude': "Latitude", 'longitude': "Longitude", 'quickLook': "Today's Quick Look", 'rainPercent': "Rain %", 'rainfall': "Rainfall", 'hiLo': "Hi / Lo", 'next14Days': "Next 14 days", 'next6Hours': "Next 6 na oras", 'threeDayHourly': "3-day hourly breakdown", 'fourteenDayRain': "14-day rain forecast", 'thirtyDayHistory': "Last 30 days rain history", 'season': "Season", 'daily': "Daily", 'rain': "Rain", 'advice': "Advice", 'pickLocation': "Pumili ng location", 'searchPlaceholder': "Mag-search ng address, barangay, town…", 'close': "Close", 'noPointSelected': "Walang point na selected.", 'useThisPoint': "Gamitin itong point", 'saveLocationTitle': "Save Location", 'locationName': "Location Name", 'locationNamePlaceholder': "e.g., Home Farm, North Field", 'cancel': "Cancel", 'save': "Save", 'addCropTitle': "Add New Crop / Field", 'fieldName': "Field Name", 'fieldNamePlaceholder': "e.g., North Field Onions", 'cropType': "Crop Type", 'plantingDate': "Planting Date", 'soilType': "Soil Type", 'soilTypePlaceholder': "e.g., Loam, Clay, Sandy", 'addCropBtn': "Add Crop", 'addFinancialEntry': "Add Financial Entry", 'entryType': "Entry Type", 'costOption': "Cost", 'revenueOption': "Revenue", 'description': "Description", 'descriptionPlaceholder': "e.g., Fertilizer, Seeds, Harvest Sale", 'amount': "Amount (PHP)", 'addEntry': "Add Entry", 'financialEntries': "Financial Entries", 'cropSummary': "Summary Report", 'confirmAction': "Confirm Action", 'confirm': "Confirm", 'cropDashboard': "Crop Dashboard", 'manageCrops': "Manage Your Crops", 'addFirstCrop': "Add First Crop", 'addFirstCropDesc': "Mag-add ng iyong unang crop para makakuha ng tailored advice.", 'delete': "Delete", 'currentStage': "Current Stage", 'financials': "Financials", 'add': "+ Add", 'view': "View", 'costs': "Costs:", 'revenue': "Revenue:", 'profit': "Profit:", 'farmersJournal': "Farmer's Journal", 'journalPlaceholder': "Mag-log ng activity...", 'log': "Log", 'weatherBasedAdvice': "Weather-Based Advice", 'getWeatherAdvicePlaceholder': "Click button para sa AI-powered advice.", 'getWeatherAdvice': "Get Weather Advice", 'aiAssistance': "AI Assistance", 'summaryReport': "Summary Report", 'aiAssistDesc': "I-describe ang issue at/o mag-upload ng photo para sa AI recommendations.", 'issuePlaceholder': "e.g., May yellow spots sa leaves...", 'getAiRecommendation': "Get AI Recommendation", 'noJournalEntries': "Wala pang journal entries.", 'noFinancialEntries': "Wala pang entries.", 'deleteEntryConfirm': "I-delete ang entry", 'thinking': "Nag-iisip ang AI...", 'gettingAdvice': "Kumukuha ng AI advice...", 'generatingSummary': "Ginagawa ang summary...", 'forecastLoaded': "Mag-load ng weather forecast para makakuha ng crop advice.", 'weeklyAdvisory': "Weekly Farmer Advisory", 'refreshAdvisory': "Refresh Advisory", 'advisoryAsOf': "Advisory as of:", 'nextUpdate': "Next update:", 'getAdvisoryPlaceholder': "Click Refresh para makuha ang latest advisory.", 'gettingAdvisory': "Getting weekly advisory...", 'uploadPhoto': 'Upload Photo' }
+    };
+
+    function initializeDateFormatters(lang = 'en') {
+        const locale = lang === 'tl' ? 'tl-PH' : 'en-PH';
+        fmtDay = new Intl.DateTimeFormat(locale, { timeZone:'Asia/Manila', weekday:'short', month:'short', day:'2-digit'});
+        monthFmt = new Intl.DateTimeFormat(locale, { timeZone:'Asia/Manila', month:'long', year:'numeric'});
+        shortDateFmt = new Intl.DateTimeFormat(locale, { timeZone:'Asia/Manila', month:'short', day:'numeric'});
+    }
+
+    function getCurrentLanguage() { return localStorage.getItem(LANG_KEY) || 'en'; }
+    
+    function setLanguage(lang) {
+        localStorage.setItem(LANG_KEY, lang);
+        document.documentElement.lang = lang.startsWith('t') ? 'tl' : 'en';
+        
+        $$('.lang-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.lang === lang);
+        });
+
+        initializeDateFormatters(lang);
+
+        const t = translations[lang] || translations['en'];
+        $$('[data-translate-key]').forEach(el => {
+            const key = el.dataset.translateKey;
+            const translation = t[key];
+            if (translation) {
+                 if (el.placeholder) el.placeholder = translation;
+                 else if (el.title) el.title = translation;
+                 else el.textContent = translation;
+            }
+        });
+
+        if (fullWeatherData) {
+            renderAll(fullWeatherData.live, fullWeatherData.hist, $('#placeInput').value);
+        } else if ($('#panel-settings')) {
+             renderAdvicePanel();
+        }
+    }
+    
+    const currencyFmt = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
+    const WMAP = { 0:"☀️", 1:"🌤️", 2:"⛅", 3:"☁️", 45:"🌫️", 48:"🌫️", 51:"🌦️", 53:"🌦️", 55:"🌧️", 61:"🌧️", 63:"🌧️", 65:"⛈️", 80:"🌧️", 81:"🌧️", 82:"⛈️", 95:"⛈️", 96:"⛈️", 99:"⛈️" };
+    const CACHE_KEY = 'weatherCache';
+    const SAVED_LOCATIONS_KEY = 'savedFarmLocations';
+    const CROPS_DATA_KEY = 'farmCropsData';
+    const CACHE_EXPIRY_MS = 3 * 60 * 60 * 1000; // 3 hours
+
+    let chart6h, chart72h, chart14d, chart30d;
+    let isMenuOpen = false;
+    let selectedSavedLocation = null;
+    let fullWeatherData = null;
+    let confirmCallback = null;
+    let financialModalCallback = null;
+
+    const CROP_STAGES = {
+        RedOnion: ["Land Preparation", "Sowing", "Vegetative Growth", "Bulb Formation", "Maturing & Harvesting"],
+        Garlic: ["Land Preparation", "Planting Cloves", "Vegetative Growth", "Bulb Formation", "Maturing & Harvesting"],
+        Corn: ["Land Preparation", "Planting", "Germination & Emergence", "Vegetative Growth", "Tasseling & Silking", "Grain Fill & Maturation"],
+        Rice: ["Land Preparation", "Sowing / Transplanting", "Tillering", "Panicle Initiation", "Flowering", "Ripening & Harvesting"]
+    };
+
+    // --- System Prompts for AI ---
+    const SYSTEM_DIRECTIVE_TABLE = `
+    You are "PH Agri Assist" for smallholder farmers in the Philippines.
+    The user is asking a quantitative question. Your task is to return a valid JSON object ONLY, with NO other text or markdown.
+    The JSON object must have this structure:
+    {
+      "computed_values": [ { "parameter": "...", "value": "...", "unit": "...", "notes": "..." } ],
+      "assumptions_and_computation": "..."
+    }
+    - Base your calculations on the specific crop, stage, and location provided.
+    - Be concrete. If a value is unknown, state a reasonable, localized default and mark it "(assumption)".
+    - Use metric units.
+    `;
+
+    const SYSTEM_DIRECTIVE_ADVICE = `
+    You are "PH Agri-Assist," an expert AI agronomist for smallholder farmers in the Philippines.
+    Your goal is to provide a hyper-specific, actionable "Decision Support Briefing".
+
+    **CRITICAL ANALYSIS:**
+    1.  **Analyze the Farmer's Query & Context:** You will get a query (text/photo), crop details (type, stage), precise location (e.g., "Alicia, Isabela"), weather forecast, and journal entries.
+    2.  **Identify the Core Problem:** What is the fundamental issue? (e.g., nutrient deficiency, pest infestation, water stress).
+    3.  **Determine the SINGLE MOST RELEVANT Topic:**
+        - Weather & Climate
+        - Crop & Soil Management (e.g., fertilizer, nutrients)
+        - Pest & Disease Advisory
+        - Water & Irrigation
+        - Post-Harvest & Market
+        - Financial & Risk Management
+        - Community & Policy Support
+    
+    **OUTPUT FORMAT (MANDATORY):**
+    Structure your entire response using this exact markdown format. No introductory text.
+
+    **Topic:** [The single most relevant topic you identified]
+
+    **What's happening?**
+    (Summarize the situation with high specificity. "Yellowing leaves" is not enough. Describe it: "Yellowing starts from the older, lower leaves, which may indicate a nitrogen deficiency." Mention specific weather data, e.g., "The upcoming 50mm of rain could wash away fertilizer.")
+
+    **What does it mean?**
+    (Explain the direct, localized impact. "Yield loss" is too general. Be specific: "This nitrogen deficiency during the vegetative stage will stunt growth and lead to smaller onion bulbs, potentially reducing yield by 20-30%.")
+
+    **What should I do?**
+    (Provide a numbered list of 2-3 clear, practical, and low-cost actions. Give specific rates and names. Instead of "Apply fertilizer," say: "1. Side-dress with 1 bag of Urea (46-0-0) per hectare within the next 2 days before the heavy rain. 2. If you see signs of fall armyworm, which is common in Isabela this season, apply a targeted spray of emamectin benzoate in the late afternoon.")
+
+    **RULES:**
+    - **HYPER-LOCALIZE:** You MUST use the provided location (e.g., municipality, province) to inform your knowledge of common pests, diseases, and soil types in that specific area.
+    - **CROP-SPECIFIC & STAGE-AWARE:** Recommendations MUST match the crop's specific nutrient and care needs at its current growth stage.
+    - **NO GENERIC ADVICE:** Statements like "apply fertilizer," "scout for pests," or "manage water" are unacceptable. You MUST provide specific names, rates, and thresholds.
+    - **SIMPLE LANGUAGE:** Farmer-friendly, direct, and clear. Use metric units (kg, ha, mm).
+    `;
+
+    const SYSTEM_DIRECTIVE_WEEKLY = `
+    You are "PH Agri-Assist," an AI advisor for Filipino farmers.
+    Your task is to generate a concise "Weekly Farmer Advisory."
+    The current date is ${new Date().toLocaleDateString('en-CA')}.
+    
+    You will receive farm context (crop, stage, location, weather).
+    Based on this, provide a 5-point advisory. Structure your response EXACTLY like this, using markdown bolding for the labels. Do NOT include any other text, headers, or explanations.
+    
+    **Weather:** [1-sentence summary of the 5-day weather forecast and its main implication.]
+    **Soil/Crop:** [1-sentence actionable advice for the current crop stage.]
+    **Pests:** [1-sentence alert for a relevant pest or disease for THIS CROP in THIS LOCATION.]
+    **Market:** [1-sentence note on local market trends for this crop. If unknown, state a general market tip.]
+    **Finance:** [1-sentence tip about savings, insurance (e.g., PCIC), or government programs.]
+    
+    Example:
+    **Weather:** Scattered rain next 5 days; good for seedling transplanting.
+    **Soil/Crop:** Add basal fertilizer now; avoid waterlogging in low-lying fields.
+    **Pests:** Watch for onion thrips, common in Nueva Ecija after light rains; use sticky traps.
+    **Market:** Onion farmgate price in Bongabon is trending upward; consider staged harvest.
+    **Finance:** PCIC is open for onion insurance enrollment until Sept 15.
+    `;
+
+
+    function looksNumeric(q) {
+        return /(gaano|ilang|how many|how much|spacing|height|depth|mm|cm|m|kg|compute|estimate|price|yield)/i.test(q || '');
+    }
+
+    // --- Utility Functions ---
+    function showAlert(message, isError = true) {
+        const banner = $('#warningBanner');
+        banner.textContent = message;
+        banner.className = `text-center text-sm p-2 font-medium ${isError ? 'bg-red-100 text-red-900' : 'bg-blue-100 text-blue-900'}`;
+        banner.classList.remove('hidden');
+        setTimeout(() => { banner.classList.add('hidden'); }, 4000);
+    }
+
+    function showConfirm(message, onConfirm) {
+        $('#confirmModalMessage').textContent = message;
+        confirmCallback = onConfirm;
+        $('#confirmModal').classList.add('open');
+    }
+
+    function openAddCropModal() {
+    const locBox = $('#cropLocationInput');
+    if (locBox) locBox.value = $('#placeInput').value || '';
+    $('#addCropModal').classList.add('open');
+    }
+
+    function extractDateFromText(text) {
+    if (!text) return null;
+    const patterns = [
+        /\b(20\d{2}|19\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/,                      // YYYY-MM-DD
+        /\b(0?[1-9]|1[0-2])[\/\-](0?[1-9]|[12]\d|3[01])[\/\-](\d{4})\b/,                      // MM/DD/YYYY or MM-DD-YYYY
+        /\b(0?[1-9]|[12]\d|3[01])[\/\-](0?[1-9]|1[0-2])[\/\-](\d{4})\b/,                      // DD/MM/YYYY or DD-MM-YYYY
+        /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(0?[1-9]|[12]\d|3[01]),?\s+(20\d{2}|19\d{2})\b/i // e.g., Sep 7, 2025
+    ];
+    for (const re of patterns) {
+        const m = text.match(re);
+        if (m) {
+        const s = m[0];
+        try {
+            let d;
+            if (re === patterns[2]) { // dd/mm/yyyy
+            const [dd, mm, yyyy] = s.split(/[\/\-]/).map(Number);
+            d = new Date(yyyy, mm - 1, dd);
+            } else if (re === patterns[1]) { // mm/dd/yyyy
+            const [mm, dd, yyyy] = s.split(/[\/\-]/).map(Number);
+            d = new Date(yyyy, mm - 1, dd);
+            } else {
+            d = new Date(s);
+            }
+            if (!isNaN(d)) return d;
+        } catch {}
+        }
+    }
+    return null;
+    }
+
+    function summarizeJournalWithDates(journal) {
+    if (!journal?.length) return '';
+    const df = new Intl.DateTimeFormat('en-PH');
+    return journal.map(j => {
+        const prefer = extractDateFromText(j.entry);
+        const date = prefer || new Date(j.date);
+        return `- ${df.format(date)}: ${j.entry}`;
+    }).join('\n');
+    }
+
+    // --- Crop Management Functions ---
+    function getCrops() {
+        try { return JSON.parse(localStorage.getItem(CROPS_DATA_KEY)) || []; } catch (e) { return []; }
+    }
+    function saveCrops(crops) {
+        localStorage.setItem(CROPS_DATA_KEY, JSON.stringify(crops));
+    }
+    
+    function addCrop(cropData) {
+    const crops = getCrops();
+    const newCrop = {
+        id: Date.now(),
+        name: cropData.name,
+        type: cropData.type,
+        stageIndex: 0,
+        setupContext: {
+        plantingDate: cropData.plantingDate,
+        soilType: cropData.soilType,
+        locationName: cropData.locationName || '',
+        locationLat: isNaN(cropData.locationLat) ? null : cropData.locationLat,
+        locationLon: isNaN(cropData.locationLon) ? null : cropData.locationLon
+        },
+        journal: [],
+        financials: { costs: [], revenues: [] },
+        issues: [],
+        history: [{ stage: CROP_STAGES[cropData.type][0], date: new Date().toISOString() }]
+    };
+    crops.push(newCrop);
+    saveCrops(crops);
+    renderAdvicePanel();
+    }
+
+    function updateCrop(updatedCrop) {
+        let crops = getCrops();
+        const index = crops.findIndex(c => c.id === updatedCrop.id);
+        if (index !== -1) {
+            crops[index] = updatedCrop;
+            saveCrops(crops);
+            renderAdvicePanel();
+        }
+    }
+    
+    function updateCropDataOnly(updatedCrop) {
+        let crops = getCrops();
+        const index = crops.findIndex(c => c.id === updatedCrop.id);
+        if (index !== -1) {
+            crops[index] = updatedCrop;
+            saveCrops(crops);
+        }
+    }
+
+    function updateCropStage(cropId, newStageIndex) {
+        let crops = getCrops();
+        const crop = crops.find(c => c.id === cropId);
+        if (crop) {
+            crop.stageIndex = newStageIndex;
+            crop.history.push({ stage: CROP_STAGES[crop.type][newStageIndex], date: new Date().toISOString() });
+            updateCrop(crop);
+        }
+    }
+
+    function deleteCrop(cropId) {
+        let crops = getCrops();
+        crops = crops.filter(c => c.id !== cropId);
+        saveCrops(crops);
+        renderAdvicePanel();
+    }
+    
+    function deleteFinancialEntry(cropId, type, index) {
+        let crops = getCrops();
+        const crop = crops.find(c => c.id === cropId);
+        if (crop) {
+            if (type === 'cost') {
+                crop.financials.costs.splice(index, 1);
+            } else {
+                crop.financials.revenues.splice(index, 1);
+            }
+            updateCrop(crop);
+            renderFinancialViewModal(crop); // Re-render the modal view
+        }
+    }
+
+    // --- Location Management Functions ---
+    function getSavedLocations() {
+        try {
+            const locations = localStorage.getItem(SAVED_LOCATIONS_KEY);
+            return locations ? JSON.parse(locations) : [];
+        } catch (e) {
+            console.error("Failed to parse saved locations:", e);
+            return [];
+        }
+    }
+
+    function saveLocations(locations) {
+        localStorage.setItem(SAVED_LOCATIONS_KEY, JSON.stringify(locations));
+    }
+
+    function renderSavedLocationsMenu() {
+        const locations = getSavedLocations();
+        const list = $('#savedLocationsList');
+        list.innerHTML = ''; // Clear existing items
+
+        if (locations.length === 0) {
+            const li = document.createElement('li');
+            li.className = 'px-3 py-2 text-sm text-slate-500';
+            li.dataset.translateKey = 'noSavedLocations';
+            li.textContent = translations[getCurrentLanguage()].noSavedLocations;
+            list.appendChild(li);
+            return;
+        }
+
+        locations.forEach((loc, index) => {
+            const li = document.createElement('li');
+            li.className = 'flex items-center justify-between px-3 py-2 text-sm text-slate-800 rounded-md hover:bg-slate-100 cursor-pointer';
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = loc.name;
+            nameSpan.className = 'truncate flex-1';
+            li.appendChild(nameSpan);
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.innerHTML = '&times;';
+            deleteBtn.className = 'text-red-500 hover:text-red-700 font-bold px-2 text-lg leading-none';
+            deleteBtn.title = `Delete "${loc.name}"`;
+            deleteBtn.onclick = (e) => {
+                e.stopPropagation();
+                locations.splice(index, 1);
+                saveLocations(locations);
+                renderSavedLocationsMenu();
+            };
+
+            li.appendChild(deleteBtn);
+            
+            li.onclick = () => {
+                 selectedSavedLocation = loc;
+                 updateHeaderLocation();
+                 $('#placeInput').value = loc.name;
+                 $('#latInput').value = loc.lat;
+                 $('#lonInput').value = loc.lon;
+                 load(loc.lat, loc.lon, loc.name);
+                 toggleMenu(false);
+            };
+            list.appendChild(li);
+        });
+    }
+
+    function toggleMenu(forceState) {
+        const menu = $('#menuDropdown');
+        isMenuOpen = (typeof forceState === 'boolean') ? forceState : !isMenuOpen;
+        menu.classList.toggle('hidden', !isMenuOpen);
+    }
+
+    function updateHeaderLocation() {
+        const view = $('#currentLocationView');
+        const nameEl = $('#currentLocationName');
+        if (selectedSavedLocation) {
+            nameEl.textContent = selectedSavedLocation.name;
+            view.classList.remove('hidden');
+            view.classList.add('flex');
+        } else {
+            view.classList.add('hidden');
+            view.classList.remove('flex');
+        }
+    }
+    
+    // --- UI Rendering ---
+    function getRainVisuals(mm) {
+        let color, height;
+        if (mm > 50) color = '#ef4444';
+        else if (mm >= 26) color = '#f97316';
+        else if (mm >= 11) color = '#f59e0b';
+        else if (mm >= 2) color = '#22c55e';
+        else color = '#3b82f6';
+        height = Math.min(mm / 50, 1) * 8;
+        if (mm > 0 && mm < 2) height = 1.5;
+        if (mm <= 0) height = 0;
+        return { color, height: `${height}px` };
+    }
+
+    function getDailyRainChartColor(mm) {
+        if (mm > 50) return '#ef4444';
+        if (mm >= 26) return '#f97316';
+        if (mm >= 11) return '#f59e0b';
+        if (mm >= 2) return '#22c55e';
+        return '#3b82f6';
+    }
+
+    function getHourlyRainChartColor(mm) {
+        if (mm > 15) return '#ef4444';
+        if (mm >= 7.5) return '#f97316';
+        if (mm >= 2.5) return '#f59e0b';
+        if (mm >= 0.5) return '#22c55e';
+        return '#3b82f6';
+    }
+
+    function setActive(panel){
+      $$('.nav-btn').forEach(b=>b.classList.remove('active'));
+      $(`.nav-btn[data-goto="${panel}"]`).classList.add('active');
+      ['season','daily','rain','settings'].forEach(id=>{
+        const el = document.getElementById(`panel-${id}`);
+        if(id===panel) el.classList.remove('hidden'); else el.classList.add('hidden');
+      });
+      if(panel === 'settings') renderAdvicePanel();
+    }
+
+    async function fetchForecast(lat, lon){
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=precipitation_probability,precipitation&daily=weathercode,precipitation_sum,precipitation_probability_max,temperature_2m_max,temperature_2m_min&forecast_days=14&timezone=Asia/Manila`;
+      const r = await fetch(url); if(!r.ok) throw new Error('Forecast API failed'); return r.json();
+    }
+
+    async function fetchHistory(lat, lon){
+      const end = new Date(); const start = new Date(end.getTime()-29*86400000);
+      const toISO = (d)=>d.toISOString().slice(0,10);
+      const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}&start_date=${toISO(start)}&end_date=${toISO(end)}&daily=precipitation_sum&timezone=Asia/Manila`;
+      const r = await fetch(url); if(!r.ok) throw new Error('History API failed'); return r.json();
+    }
+    
+    const parseDate = (t) => {
+        const [year, month, day] = t.split('-').map(Number);
+        return new Date(Date.UTC(year, month - 1, day));
+    };
+
+    function clearUI() {
+        $('#kpiPop').textContent = '—%';
+        $('#kpiMm').innerHTML  = '—&nbsp;mm';
+        $('#kpiTemp').innerHTML= '—/—°';
+        $('#seasonGrid').innerHTML='';
+        $('#monthLabel').textContent = '';
+        const advicePanel = $('#panel-settings');
+        if (advicePanel) advicePanel.innerHTML = '';
+        [chart6h, chart72h, chart14d, chart30d].forEach(chart => { if (chart) chart.destroy(); });
+        chart6h = chart72h = chart14d = chart30d = null;
+    }
+
+    function renderKPIs(daily){
+      const pop = daily.precipitation_probability_max?.[0];
+      const mm = daily.precipitation_sum?.[0];
+      const hi = daily.temperature_2m_max?.[0];
+      const lo = daily.temperature_2m_min?.[0];
+      $('#kpiPop').textContent = pop!=null? `${pop}%` : '—%';
+      $('#kpiMm').innerHTML  = mm!=null? `${mm.toFixed(1)}<span class="text-base ml-1">mm</span>` : '—&nbsp;mm';
+      $('#kpiTemp').innerHTML= (hi!=null&&lo!=null)? `${Math.round(hi)}/${Math.round(lo)}<span class="text-base">°</span>` : '—/—°';
+    }
+
+    function renderSeason(daily){
+      const dates = daily.time.map(parseDate);
+      const grid = $('#seasonGrid'); grid.innerHTML='';
+      const startOffset = dates[0].getUTCDay();
+      for(let i=0;i<startOffset;i++) grid.appendChild(document.createElement('div'));
+      dates.forEach((d,idx)=>{
+        const tile = document.createElement('div'); tile.className='tile';
+        const today = new Date();
+        if(today.getUTCFullYear() === d.getUTCFullYear() && today.getUTCMonth() === d.getUTCMonth() && today.getUTCDate() === d.getUTCDate()) tile.classList.add('today');
+        const { color, height } = getRainVisuals(daily.precipitation_sum[idx]);
+        tile.innerHTML = `<div class="flex items-center justify-between"><div class="text-xs font-medium text-slate-600">${d.getUTCDate()}</div><div class="pop">${daily.precipitation_probability_max[idx]}%</div></div><div class="text-xl sm:text-2xl text-center my-0.5">${WMAP[daily.weathercode[idx]]||'⛅'}</div><div class="mt-auto pt-0.5"><div style="height:${height};background-color:${color};" class="w-full rounded-full mx-auto" title="${daily.precipitation_sum[idx].toFixed(1)}mm"></div><div class="text-center text-[10px] text-slate-500 mt-0.5">${daily.precipitation_sum[idx].toFixed(1)}mm</div></div>`;
+        grid.appendChild(tile);
+      });
+      const firstLbl = monthFmt.format(dates[0]);
+      const lastLbl  = monthFmt.format(dates[dates.length-1]);
+      $('#monthLabel').textContent = firstLbl===lastLbl? firstLbl : `${firstLbl.split(' ')[0]} – ${lastLbl.split(' ')[0]}`;
+    }
+
+    function renderChart(id, instance, data, opts) {
+        if (instance) instance.destroy();
+        return new Chart($(`#${id}`).getContext('2d'), { ...data, options: { responsive: true, maintainAspectRatio: false, ...opts } });
+    }
+
+    function render6h(hourly){
+      const now = Date.now();
+      let labels=[], pops=[], mm=[];
+      for(let i=0;i<hourly.time.length && labels.length<6;i++){
+        if(new Date(hourly.time[i]).getTime() >= now){
+          labels.push(new Date(hourly.time[i]).toLocaleTimeString('en-PH',{hour:'numeric',hour12:true}).replace(' ',''));
+          pops.push(hourly.precipitation_probability[i]??0);
+          mm.push(hourly.precipitation[i]??0);
+        }
+      }
+      const maxMm = Math.max(...mm, 0);
+      const y1Max = Math.max(10, Math.ceil(maxMm / 5) * 5); // Start at 10, round up to nearest 5 if higher
+      chart6h = renderChart('chart6h', chart6h, {data:{labels,datasets:[{type:'bar',label:'Rain (mm)',yAxisID:'y1',data:mm,backgroundColor:mm.map(getHourlyRainChartColor)},{type:'line',label:'Rain %',yAxisID:'y2',data:pops,borderColor:'#16a34a',tension:0.1}]}},{scales:{y1:{title:{display:true,text:'mm'}, max: y1Max},y2:{position:'right',min:0,max:100,title:{display:true,text:'%'}}},interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}}});
+    }
+
+    function render72h(hourly){
+      const labels = hourly.time.slice(0,72).map(t=>new Date(t).toLocaleString('en-PH',{weekday:'short',hour:'numeric',hour12:true}).replace(' ',''));
+      const pops = hourly.precipitation_probability.slice(0,72);
+      const mm = hourly.precipitation.slice(0,72);
+      const maxMm = Math.max(...mm, 0);
+      const y1Max = Math.max(10, Math.ceil(maxMm / 5) * 5); // Start at 10, round up to nearest 5 if higher
+      chart72h = renderChart('chart72h', chart72h, {data:{labels,datasets:[{type:'bar',label:'Rain (mm)',yAxisID:'y1',data:mm,backgroundColor:mm.map(getHourlyRainChartColor)},{type:'line',label:'Rain %',yAxisID:'y2',data:pops,borderColor:'#16a34a',tension:0.1}]}},{scales:{y1:{title:{display:true,text:'mm'}, max: y1Max},y2:{position:'right',min:0,max:100,title:{display:true,text:'%'}}},interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}}});
+    }
+
+    function render14d(daily){
+      const labels = daily.time.map(t=>fmtDay.format(parseDate(t)).replace(',',''));
+      const maxMm = Math.max(...daily.precipitation_sum, 0);
+      const y1Max = Math.max(100, Math.ceil(maxMm / 25) * 25); // Start at 100, round up to nearest 25 if higher
+      chart14d = renderChart('chart14d', chart14d, {type:'bar',data:{labels,datasets:[{type:'bar',label:'Rain (mm)',yAxisID:'y1',data:daily.precipitation_sum,backgroundColor:daily.precipitation_sum.map(getDailyRainChartColor)},{type:'line',label:'Rain %',yAxisID:'y2',data:daily.precipitation_probability_max,borderColor:'#16a34a',tension:0.1}]}},{scales:{y1:{title:{display:true,text:'mm'}, max: y1Max},y2:{position:'right',min:0,max:100,title:{display:true,text:'%'}}},interaction:{mode:'index',intersect:false},plugins:{legend:{display:false}}});
+    }
+
+    function render30d(hist){
+      const labels = hist.daily.time.map(t=>fmtDay.format(parseDate(t)).replace(',',''));
+      const maxMm = Math.max(...hist.daily.precipitation_sum, 0);
+      const yMax = Math.max(100, Math.ceil(maxMm / 25) * 25); // Start at 100, round up to nearest 25 if higher
+      chart30d = renderChart('chart30d', chart30d, {type:'bar',data:{labels,datasets:[{label:'Rain (mm)',data:hist.daily.precipitation_sum,backgroundColor:hist.daily.precipitation_sum.map(getDailyRainChartColor)}]}},{scales:{y:{title:{display:true,text:'mm'}, max: yMax}},plugins:{legend:{display:false}}});
+    }
+
+    // --- NEW CROP DASHBOARD LOGIC ---
+    async function renderAdvicePanel() {
+        const panel = $('#panel-settings');
+        const crops = getCrops();
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+        
+        if (!fullWeatherData) {
+            panel.innerHTML = `<p class="text-sm text-slate-600">${t.forecastLoaded}</p>`;
+            return;
+        }
+
+        if (crops.length === 0) {
+            panel.innerHTML = `<div class="text-center"><h3 class="font-semibold mb-2">${t.manageCrops}</h3><p class="text-sm text-slate-600 mb-4">${t.addFirstCropDesc}</p><button id="addFirstCropBtn" class="px-4 py-2 rounded-lg bg-emerald-700 text-white font-semibold">${t.addFirstCrop}</button></div>`;
+            panel.querySelector('#addFirstCropBtn').onclick = openAddCropModal;
+            return;
+        }
+
+        const activeCropId = parseInt(panel.dataset.activeCropId) || crops[0].id;
+        let activeCrop = crops.find(c => c.id === activeCropId) || crops[0];
+        panel.dataset.activeCropId = activeCrop.id;
+
+        const tabsHTML = crops.map(crop => `<button class="px-4 py-2 text-sm font-medium rounded-md ${crop.id === activeCrop.id ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}" data-crop-id="${crop.id}">${crop.name}</button>`).join('');
+        const stages = CROP_STAGES[activeCrop.type];
+        const stageOptionsHTML = stages.map((stage, index) => `<option value="${index}" ${index === activeCrop.stageIndex ? 'selected' : ''}>${stage}</option>`).join('');
+
+        const totalCosts = activeCrop.financials.costs.reduce((sum, item) => sum + item.amount, 0);
+        const totalRevenues = activeCrop.financials.revenues.reduce((sum, item) => sum + item.amount, 0);
+        const profit = totalRevenues - totalCosts;
+
+        const journalHTML = activeCrop.journal.length > 0 ? activeCrop.journal.map(entry => `<div class="text-xs p-2 bg-white border-b">${new Date(entry.date).toLocaleDateString()}: ${entry.entry}</div>`).join('') : `<div class="text-xs p-2 text-slate-500">${t.noJournalEntries}</div>`;
+
+        panel.innerHTML = `
+            <div class="flex flex-wrap items-center gap-2 border-b pb-3 mb-3"><h3 class="font-semibold text-lg flex-1">${t.cropDashboard}</h3><button id="addNewCropBtn" class="px-3 py-1.5 text-sm rounded-lg bg-slate-200 hover:bg-slate-300">${t.addCropBtn}</button></div>
+            <div class="flex flex-wrap gap-2 mb-4">${tabsHTML}</div>
+            <div class="bg-slate-50 p-4 rounded-lg">
+                <div class="flex items-center justify-between mb-3"><h4 class="font-semibold text-emerald-900">${activeCrop.name} (${activeCrop.type.replace('Onion', ' Onion')})</h4><button class="delete-crop-btn text-red-500 hover:text-red-700 text-sm font-medium" data-crop-id="${activeCrop.id}">&times; ${t.delete}</button></div>
+                
+                <!-- NEW ADVISORY SECTION -->
+                <div id="weeklyAdvisoryContainer" class="mb-4 p-3 bg-white rounded-md border">
+                    <div class="flex justify-between items-center mb-2">
+                        <p class="text-sm font-semibold text-slate-700">${t.weeklyAdvisory}</p>
+                        <button id="refreshWeeklyAdvisoryBtn" class="text-xs px-2 py-1 rounded bg-slate-200 hover:bg-slate-300">${t.refreshAdvisory}</button>
+                    </div>
+                    <div id="weeklyAdvisoryContent" class="text-xs text-slate-800 space-y-1"></div>
+                    <div id="weeklyAdvisoryFooter" class="text-right text-[10px] text-slate-500 mt-2"></div>
+                </div>
+                <!-- END NEW ADVISORY SECTION -->
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <!-- Left Column -->
+                    <div class="space-y-4">
+                        <div><label class="block text-xs font-medium text-slate-500 mb-1">${t.currentStage}</label><select class="stage-select w-full p-2 border bg-white rounded-md text-sm" data-crop-id="${activeCrop.id}">${stageOptionsHTML}</select></div>
+                        <div class="p-3 bg-white rounded-md border">
+                            <div class="flex justify-between items-center">
+                                <p class="text-xs font-medium text-slate-500">${t.financials}</p>
+                                <div class="flex gap-2">
+                                    <button class="add-financial-btn text-sm px-2 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-800" data-crop-id="${activeCrop.id}">${t.add}</button>
+                                    <button class="view-financial-btn text-sm px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800" data-crop-id="${activeCrop.id}">${t.view}</button>
+                                </div>
+                            </div>
+                            <div class="mt-2 text-xs space-y-1"><div>${t.costs} <span class="font-medium">${currencyFmt.format(totalCosts)}</span></div><div>${t.revenue} <span class="font-medium">${currencyFmt.format(totalRevenues)}</span></div><div>${t.profit} <span class="font-bold ${profit < 0 ? 'text-red-600' : 'text-green-600'}">${currencyFmt.format(profit)}</span></div></div>
+                        </div>
+                        <div class="p-3 bg-white rounded-md border"><p class="text-xs font-medium text-slate-500 mb-2">${t.farmersJournal}</p><div class="max-h-24 overflow-y-auto rounded bg-slate-50 border mb-2">${journalHTML}</div><div class="flex gap-2"><input type="text" id="journalInput" class="flex-1 w-full p-1.5 border rounded-md text-xs" placeholder="${t.journalPlaceholder}"><button id="addJournalBtn" class="px-3 py-1 text-xs font-semibold rounded-lg bg-slate-600 text-white">${t.log}</button></div></div>
+                    </div>
+                    <!-- Right Column -->
+                    <div class="space-y-4">
+                        <div class="p-3 bg-white rounded-md border">
+                            <p class="text-xs font-medium text-slate-500 mb-2">${t.weatherBasedAdvice}</p>
+                            <div id="weatherAdvice" class="text-sm text-slate-800 mb-2">${t.getWeatherAdvicePlaceholder}</div>
+                            <button id="getWeatherAdviceBtn" class="w-full px-4 py-2 text-sm rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-500">${t.getWeatherAdvice}</button>
+                        </div>
+                        <div class="p-3 bg-white rounded-md border"><div class="flex justify-between items-center mb-2"><h5 class="font-semibold text-slate-800">${t.aiAssistance}</h5><button id="getSummaryBtn" class="text-sm px-2 py-0.5 rounded bg-blue-100 hover:bg-blue-200 text-blue-800">${t.summaryReport}</button></div><p class="text-xs text-slate-500 mb-2">${t.aiAssistDesc}</p><textarea id="issueDescription" class="w-full p-2 border rounded-md text-sm" rows="2" placeholder="${t.issuePlaceholder}"></textarea>
+                        <label for="issuePhoto" class="mt-2 w-full flex items-center justify-center gap-2 cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm p-2 rounded-md">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path d="M6.002 5.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/><path d="M2.002 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-12zm12 1a1 1 0 0 1 1 1v6.5l-3.777-1.947a.5.5 0 0 0-.577.093l-3.71 3.71-2.66-1.772a.5.5 0 0 0-.63.062L1.002 12V3a1 1 0 0 1 1-1h12z"/></svg>
+                            <span data-translate-key="uploadPhoto">${t.uploadPhoto || 'Upload Photo'}</span>
+                        </label>
+                        <input type="file" id="issuePhoto" accept="image/*" class="hidden">
+                        <button id="getAiAdviceBtn" class="mt-2 w-full px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-500">${t.getAiRecommendation}</button><div id="aiResponse" class="mt-3 p-3 bg-slate-100 rounded-md border text-sm text-slate-800 hidden"></div></div>
+                    </div>
+                </div>
+            </div>`;
+        
+        // Render existing weekly advisory if available
+        const advisoryContentEl = $('#weeklyAdvisoryContent');
+        const advisoryFooterEl = $('#weeklyAdvisoryFooter');
+        if (activeCrop.weeklyAdvisory && activeCrop.weeklyAdvisory.content) {
+            advisoryContentEl.innerHTML = activeCrop.weeklyAdvisory.content;
+            const generatedDate = new Date(activeCrop.weeklyAdvisory.generatedDate);
+            const nextUpdateDate = new Date(generatedDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+            advisoryFooterEl.innerHTML = `<span>${t.advisoryAsOf} ${shortDateFmt.format(generatedDate)}</span> | <span>${t.nextUpdate} ${shortDateFmt.format(nextUpdateDate)}</span>`;
+        } else {
+            advisoryContentEl.innerHTML = `<p class="text-slate-500">${t.getAdvisoryPlaceholder}</p>`;
+            advisoryFooterEl.innerHTML = '';
+        }
+
+        attachAdvicePanelListeners(activeCrop);
+    }
+
+    function attachAdvicePanelListeners(crop) {
+        const panel = $('#panel-settings');
+        panel.querySelectorAll('button[data-crop-id]').forEach(tab => {
+            tab.onclick = () => { panel.dataset.activeCropId = tab.dataset.cropId; renderAdvicePanel(); };
+        });
+        panel.querySelector('#addNewCropBtn').onclick = openAddCropModal;
+        panel.querySelector('.stage-select').onchange = (e) => updateCropStage(crop.id, parseInt(e.target.value));
+        panel.querySelector('.delete-crop-btn').onclick = () => showConfirm(`Are you sure you want to delete "${crop.name}"?`, () => deleteCrop(crop.id));
+        panel.querySelector('#addJournalBtn').onclick = () => {
+            const entry = panel.querySelector('#journalInput').value.trim();
+            if (entry) {
+                crop.journal.push({ date: new Date().toISOString(), entry });
+                updateCrop(crop);
+            }
+        };
+        panel.querySelector('.add-financial-btn').onclick = () => {
+            financialModalCallback = (entry) => {
+                if (entry.type === 'cost') crop.financials.costs.push(entry);
+                else crop.financials.revenues.push(entry);
+                updateCrop(crop);
+            };
+            $('#financialModal').classList.add('open');
+        };
+        panel.querySelector('.view-financial-btn').onclick = () => {
+            renderFinancialViewModal(crop);
+            $('#financialViewModal').classList.add('open');
+        };
+        panel.querySelector('#getWeatherAdviceBtn').onclick = () => getWeatherBasedAdviceAI(crop);
+        panel.querySelector('#getAiAdviceBtn').onclick = () => getAIRecommendation(crop);
+        panel.querySelector('#getSummaryBtn').onclick = () => getReportSummaryAI(crop);
+        panel.querySelector('#refreshWeeklyAdvisoryBtn').onclick = () => getWeeklyAdvisoryAI(crop);
+        panel.querySelector('#issuePhoto').onchange = (e) => {
+            const file = e.target.files[0];
+            const span = panel.querySelector('label[for="issuePhoto"] span');
+            if (file) {
+                span.textContent = file.name.length > 30 ? file.name.substring(0, 27) + '...' : file.name;
+            } else {
+                const lang = getCurrentLanguage();
+                const t = translations[lang] || translations['en'];
+                span.textContent = t.uploadPhoto || 'Upload Photo';
+            }
+        };
+    }
+    
+    function renderFinancialViewModal(crop) {
+        const listEl = $('#financialEntriesList');
+        listEl.innerHTML = '';
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+        $('#financialViewTitle').textContent = `${t.financialEntries} for ${crop.name}`;
+
+        if (crop.financials.costs.length === 0 && crop.financials.revenues.length === 0) {
+            listEl.innerHTML = `<p class="text-slate-500">${t.noFinancialEntries}</p>`;
+            return;
+        }
+
+        const createEntryElement = (entry, type, index) => {
+            const el = document.createElement('div');
+            el.className = `p-2 rounded-md border flex justify-between items-center ${type === 'cost' ? 'bg-red-50 border-red-200' : 'bg-green-50 border-green-200'}`;
+            el.innerHTML = `<div><p class="font-medium text-slate-800">${entry.description}</p><p class="text-xs text-slate-600">${currencyFmt.format(entry.amount)}</p></div><button class="delete-financial-btn text-red-500 hover:text-red-700 text-xl" data-type="${type}" data-index="${index}">&times;</button>`;
+            el.querySelector('.delete-financial-btn').onclick = () => {
+                showConfirm(`${t.deleteEntryConfirm} "${entry.description}"?`, () => deleteFinancialEntry(crop.id, type, index));
+            };
+            return el;
+        };
+        
+        crop.financials.costs.forEach((entry, i) => listEl.appendChild(createEntryElement(entry, 'cost', i)));
+        crop.financials.revenues.forEach((entry, i) => listEl.appendChild(createEntryElement(entry, 'revenue', i)));
+    }
+
+    // ---- Gemini proxy call (only fetch headers changed to avoid preflight) ----
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyxpreCPrGmD8Lxb65gD6EeBxay2m0LTA1Wq_ca1cC86jWPHNUsAVTof4hDN74A_YgRJQ/exec"; // your /exec URL
+
+    async function callGeminiAPI(payload) {
+        if (!payload?.contents?.[0]?.parts?.length) throw new Error('Empty Gemini payload');
+        console.log('Gemini payload size', JSON.stringify(payload).length);
+
+        const res = await fetch(WEB_APP_URL, {
+            method: 'POST',
+            // Use text/plain to avoid a CORS preflight request.
+            // The Apps Script backend is designed to handle this.
+            headers: { 'Content-Type': 'text/plain' },
+            body: JSON.stringify(payload),
+        });
+
+        const raw = await res.text();                        // read raw for debugging
+        if (!res.ok) throw new Error(`Proxy error ${res.status}: ${raw || 'no body'}`);
+
+        let json;
+        try { json = JSON.parse(raw); }
+        catch (e) { console.error('Proxy returned non-JSON:', raw); throw new Error('Proxy returned non-JSON (see console)'); }
+
+        if (json.error) throw new Error(`Gemini API error: ${json.error.message || JSON.stringify(json.error)}`);
+
+        // Be tolerant: some responses have multiple parts or different shapes.
+        const parts = json?.candidates?.[0]?.content?.parts || [];
+        const out = parts.map(p => (p.text || '')).join('').trim();
+        if (!out) {
+            console.warn('No text in Gemini response:', json);
+            return ''; // let caller render a friendly fallback
+        }
+        return out;
+        }
+
+    function buildGeminiPayload({ directive, contextText, imageBase64, imageMime, numeric }) {
+        const payload = {
+            systemInstruction: { role: 'user', parts: [{ text: directive }] },
+            contents: [{ role: 'user', parts: [{ text: contextText }] }],
+            generationConfig: { temperature: 0.3 }
+        };
+        if (imageBase64) payload.contents[0].parts.push({ inlineData: { mimeType: imageMime, data: imageBase64 } });
+        if (numeric) {
+            payload.generationConfig.responseMimeType = 'application/json';
+        }
+        return payload;
+    }
+
+    async function getWeatherBasedAdviceAI(crop) {
+        const el = $('#weatherAdvice');
+        if (!el) return;
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+        el.innerHTML = `<div class="flex items-center gap-2 text-slate-500"><div class="spinner"></div><span>${t.gettingAdvice}</span></div>`;
+        const forecastSummary = `7-day forecast: Total rain ~${fullWeatherData.live.daily.precipitation_sum.slice(0,7).reduce((a, b) => a + b, 0).toFixed(1)}mm. Avg max temp ~${(fullWeatherData.live.daily.temperature_2m_max.slice(0,7).reduce((a,b)=>a+b,0)/7).toFixed(0)}°C.`;
+        const langMap = { en: 'English', tl: 'Tagalog', tgl: 'Taglish (a mix of Tagalog and English)'};
+        const langInstruction = `IMPORTANT: Your entire response MUST be in ${langMap[lang]}.`;
+        const prompt = `
+Given the following farm data:
+- Crop: ${crop.type} (${crop.name})
+- Current Stage: ${CROP_STAGES[crop.type][crop.stageIndex]}
+- Planted on: ${crop.setupContext.plantingDate}
+- Soil Type: ${crop.setupContext.soilType}
+- Location: ${crop.setupContext.locationName}
+- Weather Forecast: ${forecastSummary}
+
+Provide hyper-specific, farmer-friendly advice structured EXACTLY like this (use markdown bolding for headers):
+**Weather Outlook:** Briefly summarize the key weather trends (rain chance, amount, temperature).
+**Implications:** Explain what this weather means for this specific crop at its current stage in this location.
+**Recommended Actions:** List 2-3 clear, actionable steps the farmer should take. Give specific advice (e.g., "apply 1 bag of 14-14-14 per hectare" instead of just "apply fertilizer").
+**Risk Alert:** Briefly mention potential risks (e.g., specific pests common to the area like Fall Armyworm in corn, disease, flooding, heat stress).
+
+Example:
+**Weather Outlook:** 60–80% chance of rain daily, 10–30 mm/day.
+**Implications:** Good soil moisture for onion seedbed prep; risk of nitrogen runoff.
+**Recommended Actions:** 1. Start sowing on higher ground. 2. Delay nitrogen topdressing until after heavy rains. 3. Monitor for fungal diseases like Anthracnose.
+**Risk Alert:** Localized flooding in low-lying areas. Watch for onion thrips, common in Nueva Ecija.
+
+${langInstruction}
+`;
+        try {
+            const text = await callGeminiAPI({ contents: [{ parts: [{ text: prompt }] }] });
+            el.innerHTML = text ? text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>') : 'Could not get advice.';
+        } catch (error) {
+            el.textContent = `Error: ${error.message}`;
+        }
+    }
+
+    async function getWeeklyAdvisoryAI(crop) {
+        const contentEl = $('#weeklyAdvisoryContent');
+        if (!contentEl) return;
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+        contentEl.innerHTML = `<div class="flex items-center gap-2 text-slate-500"><div class="spinner"></div><span>${t.gettingAdvisory}</span></div>`;
+        const forecastSummary = `5-day forecast: Total rain ~${fullWeatherData.live.daily.precipitation_sum.slice(0,5).reduce((a,b)=>a+b,0).toFixed(1)}mm. Daily rain chance ${fullWeatherData.live.daily.precipitation_probability_max.slice(0,5).join('-')}%.`;
+        const langMap = { en: 'English', tl: 'Tagalog', tgl: 'Taglish' };
+        
+        const contextText = `
+        Farm Context:
+        - Crop: ${crop.type} (${crop.name})
+        - Current Stage: ${CROP_STAGES[crop.type][crop.stageIndex]}
+        - Location: ${crop.setupContext.locationName}
+        - Weather Forecast: ${forecastSummary}
+        - Language for response: ${langMap[lang]}
+        `;
+
+        try {
+            const text = await callGeminiAPI(buildGeminiPayload({ directive: SYSTEM_DIRECTIVE_WEEKLY, contextText }));
+            if (text) {
+                const newAdvisory = {
+                    content: text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>'),
+                    generatedDate: new Date().toISOString()
+                };
+                crop.weeklyAdvisory = newAdvisory;
+                updateCrop(crop); // This will re-render the panel
+            } else {
+                contentEl.textContent = 'Could not get advisory.';
+            }
+        } catch (error) {
+            contentEl.textContent = `Error: ${error.message}`;
+        }
+    }
+    
+    // NEW: Handles rich text formatting for AI responses
+    function formatAIResponseForDisplay(text) {
+        if (!text) return '<p class="text-slate-500">No advice available.</p>';
+        // Replace markdown bold with strong tags
+        let html = text.replace(/\*\*(.*?)\*\*/g, '<strong class="block font-semibold text-slate-800 mt-3 mb-1">$1</strong>');
+        // Convert numbered lists into ordered lists
+        html = html.replace(/(\n\d+\.\s.*)+/g, (match) => {
+            const items = match.trim().split('\n').map(item => `<li class="ml-1">${item.replace(/^\d+\.\s/, '')}</li>`).join('');
+            return `<ol class="list-decimal list-inside space-y-1">${items}</ol>`;
+        });
+         // Convert bulleted lists (* or -) into unordered lists
+        html = html.replace(/(\n[*|-]\s.*)+/g, (match) => {
+            const items = match.trim().split('\n').map(item => `<li class="ml-1">${item.replace(/^[*|-]\s/, '')}</li>`).join('');
+            return `<ul class="list-disc list-inside space-y-1">${items}</ul>`;
+        });
+        // Replace remaining newlines with paragraphs for spacing
+        return html.split('\n').filter(p => p.trim() !== '').map(p => p.startsWith('<') ? p : `<p>${p}</p>`).join('');
+    }
+
+
+    async function getAIRecommendation(crop) {
+        const description = $('#issueDescription').value.trim();
+        const photoFile = $('#issuePhoto').files[0];
+        const responseEl = $('#aiResponse');
+        const btn = $('#getAiAdviceBtn');
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+
+        if (!description && !photoFile) return showAlert('Please provide a description or a photo.');
+
+        responseEl.innerHTML = '<div class="flex items-center gap-2"><div class="spinner"></div><span>' + t.thinking + '</span></div>';
+        responseEl.classList.remove('hidden');
+        btn.disabled = true;
+
+    try {
+        const base64ImageData = photoFile ? await toBase64(photoFile) : null;
+
+        // Context
+        const locName = (crop.setupContext && crop.setupContext.locationName) || $('#placeInput').value || 'Unknown location';
+        const haveCoords = (crop.setupContext && crop.setupContext.locationLat != null && crop.setupContext.locationLon != null);
+        const coordStr = haveCoords ? (' (lat ' + Number(crop.setupContext.locationLat).toFixed(4) + ', lon ' + Number(crop.setupContext.locationLon).toFixed(4) + ')') : '';
+        const journalSummary = summarizeJournalWithDates(crop.journal);
+        const totalRain7d = fullWeatherData.live.daily.precipitation_sum.slice(0,7).reduce(function(a,b){return a+b;},0).toFixed(1);
+        const avgMax7d = (fullWeatherData.live.daily.temperature_2m_max.slice(0,7).reduce(function(a,b){return a+b;},0)/7).toFixed(0);
+
+        const langMap = { en: 'English', tl: 'Tagalog', tgl: 'Taglish (a mix of Tagalog and English)' };
+        const mustLang = langMap[lang] || 'English';
+
+        var contextBlock = [
+          '## Farmer Context',
+          'Crop: ' + crop.type + ' — Field: ' + crop.name,
+          'Stage: ' + CROP_STAGES[crop.type][crop.stageIndex],
+          'Planted: ' + crop.setupContext.plantingDate + ' — Soil: ' + crop.setupContext.soilType,
+          'Location: ' + locName + coordStr,
+          'Weather 7d: total rain ~' + totalRain7d + 'mm; avg max ~' + avgMax7d + '°C',
+          "Farmer's Journal Summary:\n" + (journalSummary || 'None'),
+          '\n## Farmer Query\n' + description
+        ].join('\n');
+
+        const wantJSON = looksNumeric(description);
+        const directive = wantJSON ? SYSTEM_DIRECTIVE_TABLE : SYSTEM_DIRECTIVE_ADVICE;
+
+        const payload = buildGeminiPayload({
+            directive: directive + '\nLanguage: ' + mustLang,
+            contextText: contextBlock,
+            imageBase64: base64ImageData,
+            imageMime: photoFile ? photoFile.type : undefined,
+            numeric: wantJSON
+            });
+
+        const text = await callGeminiAPI(payload);
+
+        // Render (with safe fallback)
+        if (wantJSON) {
+            try {
+                // The proxy already parses the JSON string once
+                const result = (typeof text === 'string') ? JSON.parse(text) : text;
+                const rows = result.computed_values;
+                const assumptions = result.assumptions_and_computation;
+
+                if (Array.isArray(rows) && rows.length > 0) {
+                    const headers = Object.keys(rows[0]);
+                    const theadHTML = `<thead><tr class="bg-slate-100">${headers.map(h => `<th class="p-2 border text-left text-xs font-semibold capitalize min-w-[max-content]">${h.replace(/_/g, ' ')}</th>`).join('')}</tr></thead>`;
+                    const tbodyHTML = `<tbody>${rows.map(row => `<tr>${headers.map(h => `<td class="p-2 border align-top text-sm min-w-[max-content]">${String(row[h] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+                    
+                    let tableHTML = `<div class="overflow-x-auto border rounded-md"><table class="w-full text-sm border-collapse">${theadHTML}${tbodyHTML}</table></div>`;
+                    let finalHTML = tableHTML;
+                    if (assumptions) {
+                        finalHTML += `<div class="mt-3 p-2 bg-slate-200/50 rounded-md text-xs text-slate-700"><strong class="font-semibold">Assumptions:</strong><br>${assumptions.replace(/\n/g, '<br>')}</div>`;
+                    }
+                    responseEl.innerHTML = finalHTML;
+
+                } else if (assumptions) { // Handle case where there's only text and no table
+                    responseEl.innerHTML = formatAIResponseForDisplay(assumptions);
+                } else {
+                     responseEl.innerHTML = formatAIResponseForDisplay(text);
+                }
+            } catch (e) {
+                 responseEl.innerHTML = formatAIResponseForDisplay(text);
+            }
+        } else {
+            responseEl.innerHTML = formatAIResponseForDisplay(text);
+        }
+
+        // Persist raw model text for history
+        crop.issues.push({ date: new Date().toISOString(), query: description, response: text });
+        updateCropDataOnly(crop);
+
+      } catch (error) {
+        responseEl.innerHTML = '<div class="text-red-700">Proxy/Gemini error: ' + error.message + '</div>';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    
+    async function getReportSummaryAI(crop) {
+        const modalContent = $('#summaryModalContent');
+        const lang = getCurrentLanguage();
+        const t = translations[lang] || translations['en'];
+        modalContent.innerHTML = `<div class="flex items-center gap-2"><div class="spinner"></div><span>${t.generatingSummary}</span></div>`;
+        $('#summaryModal').classList.add('open');
+
+        const journalSummary = crop.journal.map(j => `- ${new Date(j.date).toLocaleDateString()}: ${j.entry}`).join('\n');
+        const financialSummary = `Total Costs: ${currencyFmt.format(crop.financials.costs.reduce((s,i)=>s+i.amount,0))}, Total Revenue: ${currencyFmt.format(crop.financials.revenues.reduce((s,i)=>s+i.amount,0))}`;
+        
+        const prompt = `Summarize the state of the following crop:\n- Field: ${crop.name} (${crop.type})\n- Stage: ${CROP_STAGES[crop.type][crop.stageIndex]}\n- Planted on: ${crop.setupContext.plantingDate} in ${crop.setupContext.soilType} soil.\n- Journal: \n${journalSummary || 'None'}\n- Financials: ${financialSummary}\n- Issues Logged: ${crop.issues.length}\n\nProvide a brief, encouraging overview covering progress, financial status, and key things to watch out for. Respond in ${lang === 'en' ? 'English' : lang === 'tl' ? 'Tagalog' : 'Taglish (a mix of Tagalog and English)'}.\n`;
+        
+        try {
+            const text = await callGeminiAPI({ contents: [{ parts: [{ text: prompt }] }] });
+            modalContent.innerHTML = text ? text.replace(/\*/g, '').replace(/\n/g, '<br>') : 'Could not generate summary.';
+        } catch (error) {
+            modalContent.textContent = `Error: ${error.message}`;
+        }
+    }
+
+    const toBase64 = file => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = error => reject(error);
+    });
+
+    function saveToCache(live, hist, locationLabel) {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ live, hist, locationLabel, timestamp: Date.now() }));
+    }
+    function loadFromCache() {
+        const cached = localStorage.getItem(CACHE_KEY);
+        if (!cached) return null;
+        const data = JSON.parse(cached);
+        if (Date.now() - data.timestamp > CACHE_EXPIRY_MS) return null;
+        return data;
+    }
+
+    function renderAll(live, hist, label) {
+        fullWeatherData = { live, hist };
+        $('#locTop').textContent = label || `Lat ${live.latitude.toFixed(3)}, Lon ${live.longitude.toFixed(3)}`;
+        renderKPIs(live.daily);
+        renderSeason(live.daily);
+        render6h(live.hourly);
+        render72h(live.hourly);
+        render14d(live.daily);
+        render30d(hist);
+        if (document.querySelector('.nav-btn[data-goto="settings"].active')) {
+            renderAdvicePanel();
+        }
+    }
+
+    async function load(lat, lon, label=''){
+      const statusEl = $('#status');
+      const bannerEl = $('#warningBanner');
+      bannerEl.classList.add('hidden');
+      statusEl.textContent='Updating all forecasts…';
+
+      try {
+        const [live, hist] = await Promise.all([ fetchForecast(lat, lon), fetchHistory(lat, lon) ]);
+        saveToCache(live, hist, label);
+        renderAll(live, hist, label);
+        statusEl.textContent='All forecasts updated.';
+        setTimeout(()=>statusEl.textContent = '', 3000);
+
+      } catch(e) {
+        const cachedData = loadFromCache();
+        if (cachedData) {
+            renderAll(cachedData.live, cachedData.hist, cachedData.locationLabel);
+            const ageMinutes = Math.round((Date.now() - cachedData.timestamp) / 60000);
+            bannerEl.textContent = `⚠️ Showing last forecast from ${ageMinutes} min ago. Could not fetch live data.`;
+            bannerEl.classList.remove('hidden');
+            statusEl.textContent = 'Could not fetch live data.';
+        } else {
+            clearUI();
+            statusEl.textContent = '';
+            bannerEl.textContent = 'Could not fetch weather data. Please check your internet connection.';
+            bannerEl.classList.remove('hidden');
+        }
+      }
+    }
+
+    // --- Google Maps and Event Listeners ---
+    let mapsLoaded = false, gmap, gmarker, geocoder, acPlaceInput, acSearchBox, picked = null;
+
+    function loadGoogleMaps() {
+        if (mapsLoaded) return Promise.resolve();
+        $('#status').textContent = 'Loading map services…';
+        return new Promise((resolve, reject) => {
+            window.__receiveKey = ({ key }) => {
+                if (!key) { return reject(new Error('Invalid API key received.')); }
+                const s = document.createElement('script');
+                s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=places&callback=__gmReady`;
+                s.async = true;
+                s.onerror = () => reject(new Error('Google Maps JS failed to load.'));
+                window.__gmReady = () => { mapsLoaded = true; resolve(); };
+                document.head.appendChild(s);
+            };
+            const k = document.createElement('script');
+            k.src = 'https://script.google.com/macros/s/AKfycbxpLI5v98X4SNmyP-uKRr5VzXBthp17Jub32Qj7HRgTXsYhq8ItrhnR-E8AJKTPEaFu/exec' + `?callback=__receiveKey`;
+            k.onerror = () => reject(new Error('Apps Script key fetch failed.'));
+            document.head.appendChild(k);
+        });
+    }
+
+    function openMap() {
+        $('#mapModal').classList.add('open');
+        loadGoogleMaps().then(() => { ensureMap(); $('#pickedLabel').textContent = 'Click on map or search above.'; }).catch(err => { $('#pickedLabel').textContent = 'Map failed to load: ' + err.message; });
+    }
+
+    function ensureMap() {
+        if (gmap) return;
+        geocoder = new google.maps.Geocoder();
+        gmap = new google.maps.Map($('#gmap'), { center: { lat: 15.79, lng: 120.485 }, zoom: 12, mapTypeControl: false, streetViewControl: false });
+        gmap.addListener('click', (e) => setMarker(e.latLng.lat(), e.latLng.lng(), true));
+        setupAutocomplete('searchBox', (place) => {
+            const { lat, lng } = place.geometry.location;
+            setMarker(lat(), lng(), false, place.formatted_address || place.name);
+            gmap.setCenter({ lat: lat(), lng: lng() });
+            gmap.setZoom(15);
+        });
+    }
+    
+    function setupAutocomplete(inputId, onPlaceSelected) {
+        if (!mapsLoaded) return;
+        const autocomplete = new google.maps.places.Autocomplete($(`#${inputId}`), { fields: ["geometry.location", "formatted_address", "name"] });
+        autocomplete.addListener('place_changed', () => {
+            const place = autocomplete.getPlace();
+            if (place.geometry?.location) onPlaceSelected(place);
+        });
+    }
+    
+    function bindMainAutocomplete() {
+        if (acPlaceInput) return;
+        setupAutocomplete('placeInput', (place) => {
+            const { lat, lng } = place.geometry.location;
+            $('#latInput').value = lat().toFixed(4);
+            $('#lonInput').value = lng().toFixed(4);
+            if (place.formatted_address) $('#placeInput').value = place.formatted_address;
+        });
+        acPlaceInput = true; 
+    }
+
+    function setMarker(lat, lon, doGeocode = false, addr) {
+        if (!gmarker) { 
+            gmarker = new google.maps.Marker({ map: gmap, draggable: true, animation: google.maps.Animation.DROP });
+            gmarker.addListener('dragend', () => { const p = gmarker.getPosition(); handlePicked(p.lat(), p.lng(), true); }); 
+        }
+        gmarker.setPosition({ lat, lng: lon });
+        handlePicked(lat, lon, doGeocode, addr);
+    }
+
+    function handlePicked(lat, lon, doGeocode = false, addr) {
+        $('#pickedLabel').textContent = 'Geocoding…';
+        if (doGeocode) { geocoder.geocode({ location: { lat, lng: lon } }, (res, status) => { setPicked(lat, lon, (status === 'OK' && res[0]) ? res[0].formatted_address : 'Selected point'); }); } 
+        else { setPicked(lat, lon, addr || 'Selected point'); }
+    }
+
+    function setPicked(lat, lon, address) {
+        picked = { lat, lon, address };
+        $('#pickedLabel').textContent = address;
+    }
+
+    // --- App Initialization ---
+    (function init() {
+        // Language setup
+        initializeDateFormatters(getCurrentLanguage());
+        $$('.lang-btn').forEach(btn => {
+            btn.onclick = () => { setLanguage(btn.dataset.lang); };
+        });
+        setLanguage(getCurrentLanguage());
+
+        // Modal Listeners
+        $('#cancelConfirmBtn').onclick = () => { $('#confirmModal').classList.remove('open'); confirmCallback = null; };
+        $('#confirmConfirmBtn').onclick = () => { if (confirmCallback) confirmCallback(); $('#confirmModal').classList.remove('open'); confirmCallback = null; };
+        $('#closeSummaryBtn').onclick = () => $('#summaryModal').classList.remove('open');
+        $('#closeFinancialViewBtn').onclick = () => $('#financialViewModal').classList.remove('open');
+        $('#cancelFinancialBtn').onclick = () => $('#financialModal').classList.remove('open');
+        $('#confirmFinancialBtn').onclick = () => {
+            const entry = { type: $('#entryTypeSelect').value, description: $('#entryDescriptionInput').value.trim(), amount: parseFloat($('#entryAmountInput').value) || 0 };
+            if (entry.description && entry.amount > 0 && financialModalCallback) {
+                financialModalCallback(entry);
+                $('#financialModal').classList.remove('open');
+                $('#entryDescriptionInput').value = ''; $('#entryAmountInput').value = '';
+            } else { showAlert('Please fill all financial fields.'); }
+        };
+        $('#confirmAddCropBtn').onclick = () => {
+            const locEl = $('#cropLocationInput'); // may be null if old HTML loads
+            const cropData = {
+                name: $('#cropNameInput').value.trim(),
+                type: $('#cropTypeSelect').value,
+                plantingDate: $('#plantingDateInput').value,
+                soilType: $('#soilTypeInput').value.trim(),
+                locationName: ((locEl && locEl.value) || $('#placeInput').value || '').trim(),
+                locationLat: parseFloat($('#latInput').value),
+                locationLon: parseFloat($('#lonInput').value)
+        };
+
+            if (cropData.name && cropData.plantingDate && cropData.soilType && cropData.locationName) {
+                addCrop(cropData);
+                $('#addCropModal').classList.remove('open');
+                ['cropNameInput','soilTypeInput','plantingDateInput','cropLocationInput'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+                });
+            } else {
+                showAlert('Please fill all fields to add a crop.');
+            }
+        };
+
+        $('#cancelAddCropBtn').onclick = () => $('#addCropModal').classList.remove('open');
+        
+        // Control Listeners
+        $$('.nav-btn').forEach(b=> b.addEventListener('click', ()=> setActive(b.dataset.goto)) );
+        $('#mapBtn').onclick = openMap;
+        $('#closeMap').onclick = () => $('#mapModal').classList.remove('open');
+        $('#usePoint').onclick = () => {
+            if (!picked) return;
+            selectedSavedLocation = null; updateHeaderLocation();
+            $('#latInput').value = picked.lat.toFixed(4);
+            $('#lonInput').value = picked.lon.toFixed(4);
+            $('#placeInput').value = picked.address || 'Selected point';
+            $('#mapModal').classList.remove('open');
+        };
+        $('#placeInput').addEventListener('focus', () => { loadGoogleMaps().then(bindMainAutocomplete).catch((e) => { $('#status').textContent = e.message; }); });
+        $('#geoBtn').onclick = () => {
+            if (!navigator.geolocation) return showAlert('Geolocation is not supported.');
+            selectedSavedLocation = null; updateHeaderLocation();
+            $('#status').textContent = 'Getting your location…';
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const { latitude: lat, longitude: lon } = pos.coords;
+                    $('#latInput').value = lat.toFixed(4);
+                    $('#lonInput').value = lon.toFixed(4);
+                    loadGoogleMaps().then(() => {
+                        geocoder.geocode({ location: { lat, lng: lon } }, (res, st) => {
+                            $('#placeInput').value = (st === 'OK' && res[0]) ? res[0].formatted_address : `Current Location`;
+                            $('#status').textContent = 'Location found.';
+                        });
+                    }).catch(() => {
+                        $('#placeInput').value = `Lat ${lat.toFixed(3)}, Lon ${lon.toFixed(3)}`;
+                        $('#status').textContent = 'Location found.';
+                    });
+                },
+                () => showAlert('Could not get your location. Please grant permission.')
+            );
+        };
+        $('#loadBtn').onclick = () => {
+            const lat = parseFloat($('#latInput').value), lon = parseFloat($('#lonInput').value);
+            if (isNaN(lat) || isNaN(lon)) return showAlert('Please select a valid location first.');
+            selectedSavedLocation = null; updateHeaderLocation();
+            load(lat, lon, $('#placeInput').value || 'Custom location');
+        };
+        $('#menuBtn').onclick = () => toggleMenu();
+        document.addEventListener('click', (e) => {
+            if (isMenuOpen && !$('#menuBtn').contains(e.target) && !$('#menuDropdown').contains(e.target)) toggleMenu(false);
+        });
+        $('#saveLocationBtn').onclick = () => {
+            const lat = parseFloat($('#latInput').value), lon = parseFloat($('#lonInput').value), address = $('#placeInput').value;
+            if (isNaN(lat) || isNaN(lon) || !address) return showAlert('Please get a forecast before saving.');
+            $('#saveModalAddress').textContent = address;
+            $('#locationNameInput').value = ''; 
+            $('#saveModal').classList.add('open');
+            toggleMenu(false);
+        };
+        $('#cancelSaveBtn').onclick = () => $('#saveModal').classList.remove('open');
+        $('#confirmSaveBtn').onclick = () => {
+            const name = $('#locationNameInput').value.trim();
+            if (!name) return;
+            const locations = getSavedLocations();
+            locations.push({ name, lat: $('#latInput').value, lon: $('#lonInput').value, address: $('#saveModalAddress').textContent });
+            saveLocations(locations);
+            renderSavedLocationsMenu();
+            $('#saveModal').classList.remove('open');
+        };
+
+        // Initial Load
+        renderSavedLocationsMenu();
+        const cached = loadFromCache();
+        if (cached) {
+            renderAll(cached.live, cached.hist, cached.locationLabel);
+            $('#placeInput').value = cached.locationLabel;
+            $('#latInput').value = cached.live.latitude;
+            $('#lonInput').value = cached.live.longitude;
+            load(cached.live.latitude, cached.live.longitude, cached.locationLabel);
+        } else {
+            clearUI();
+            renderAdvicePanel(); 
+            showAlert("Welcome! Please enter a location to get started.", false);
+        }
+    })();
+</script>
+</body>
+</html>
+
